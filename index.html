@@ -88,6 +88,29 @@ h1 span { color: var(--blue); }
   .who { font-size: .6rem; }
 }
 
+/* stream view: the whole card on one 16:9 screen, emblem left and text right in each square */
+html.stream, html.stream body { height: 100%; overflow: hidden; }
+html.stream .wrap { max-width: none; height: 100%; padding-block: 1.6vh; gap: 1.2vh; }
+html.stream .sub, html.stream .foot { display: none; }
+html.stream .top { align-items: center; flex-wrap: nowrap; }
+html.stream .balloons { zoom: .8; }
+html.stream h1 { font-size: 5vh; }
+html.stream .stats { align-items: center; }
+html.stream .stat b { font-size: 4vh; }
+html.stream .strip span { padding: .4vh 0; font-size: 1.5vh; }
+html.stream .board { flex: 1; min-height: 0; grid-template-rows: repeat(5, minmax(0, 1fr)); gap: 1vh; }
+html.stream .cell {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto; align-items: center;
+  column-gap: 1vw; row-gap: .3vh; padding: .6vh 1vw; text-align: left; overflow: hidden; border-radius: 1.4vh;
+}
+html.stream .cell:hover { transform: none; }
+html.stream .cell img { grid-row: 1 / span 2; width: min(11.5vh, 7vw); max-width: none; }
+html.stream .prompt { display: block; font-size: min(2.05vh, 1.12vw); line-height: 1.17; text-wrap: wrap; hyphens: manual; overflow-wrap: normal; }
+html.stream .cell.done .prompt { align-self: end; }
+html.stream .who { font-size: min(1.9vh, 1.05vw); font-weight: 700; align-self: start; }
+html.stream .who:empty { display: none; }
+html.stream .letter { top: .5vh; left: .5vh; font-size: 1.4vh; padding: .4vh .6vh; }
+
 /* footer */
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: .85rem; }
 .btn { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 8px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
@@ -132,6 +155,7 @@ dialog::backdrop { background: var(--shade); }
     <div class="stats">
       <div class="stat"><b id="solved">0/25</b><small>Solved</small></div>
       <div class="stat lines"><b id="lines">0</b><small>Bingos</small></div>
+      <button class="btn small" id="viewBtn" type="button">Stream view</button>
     </div>
   </header>
 
@@ -341,6 +365,16 @@ async function connect() {
     ref.onSnapshot(adopt, () => {});
   } catch (e) { /* stay local */ }
 }
+
+// Stream view is a bookmarkable #stream link.
+function applyView() {
+  const on = location.hash === "#stream";
+  document.documentElement.classList.toggle("stream", on);
+  $("viewBtn").textContent = on ? "Card view" : "Stream view";
+}
+$("viewBtn").addEventListener("click", () => { location.hash = location.hash === "#stream" ? "" : "stream"; applyView(); });
+addEventListener("hashchange", applyView);
+applyView();
 
 render(false);
 connect();
