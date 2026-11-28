@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>body{margin:0}img{max-width:100%}</style></head><body><title>NWERC Bingo</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>body{margin:0}img{max-width:100%}</style></head><body><script>window.BINGO_BACKEND={"url": "https://zseibhaqqkirmotvhlkr.supabase.co", "key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpzZWliaGFxcWtpcm1vdHZobGtyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NTY5MjUsImV4cCI6MjExMTQzMjkyNX0.LKuL-ZYFdd-3couh1p_isqxycasT7aOH2PBipFu3YvE"}</script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script><title>NWERC Bingo</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
 <style>
@@ -240,7 +240,10 @@ LINES.push([0, 6, 12, 18, 24], [4, 8, 12, 16, 20]);
 
 const KEY = "nwerc-bingo-v1";
 let state = { cells: {}, updatedAt: 0 };
-try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.cells) state = s; } catch (e) {}
+// The public build sets window.BINGO_BACKEND: one shared card for everyone, kept in a hosted table.
+const BACKEND = window.BINGO_BACKEND || null;
+let remote = null;
+if (!BACKEND) try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.cells) state = s; } catch (e) {}
 
 const $ = id => document.getElementById(id);
 const board = $("board"), strip = $("strip"), sheet = $("sheet");
@@ -316,21 +319,22 @@ $("sheetForm").addEventListener("submit", e => {
   e.preventDefault();
   const c = CELLS[current], prev = state.cells[c.id] || {};
   state.cells[c.id] = { done: true, who: $("whoInput").value.trim(), note: $("noteInput").value.trim(), at: prev.at || Date.now() };
+  if (remote) remote.set(c.id);
   sheet.close(); commit();
 });
-$("unmarkBtn").addEventListener("click", () => { delete state.cells[CELLS[current].id]; sheet.close(); commit(); });
+$("unmarkBtn").addEventListener("click", () => { const id = CELLS[current].id; delete state.cells[id]; if (remote) remote.del(id); sheet.close(); commit(); });
 $("closeBtn").addEventListener("click", () => sheet.close());
 sheet.addEventListener("click", e => { if (e.target === sheet) sheet.close(); });
 
 $("resetBtn").addEventListener("click", () => { $("resetConfirm").hidden = false; $("resetBtn").hidden = true; });
 $("resetNo").addEventListener("click", () => { $("resetConfirm").hidden = true; $("resetBtn").hidden = false; });
-$("resetYes").addEventListener("click", () => { state.cells = {}; $("resetConfirm").hidden = true; $("resetBtn").hidden = false; commit(); });
+$("resetYes").addEventListener("click", () => { state.cells = {}; if (remote) remote.clear(); $("resetConfirm").hidden = true; $("resetBtn").hidden = false; commit(); });
 
 // Storage: this browser first, then the viewer's private row when the page runs as a signed-in artifact.
 let docRef = null, pushTimer = null, pushing = Promise.resolve();
 function commit() {
   state.updatedAt = Date.now();
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  if (!BACKEND) try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
   render(true);
   if (docRef) { clearTimeout(pushTimer); pushTimer = setTimeout(push, 500); }
 }
@@ -376,7 +380,41 @@ $("viewBtn").addEventListener("click", () => { location.hash = location.hash ===
 addEventListener("hashchange", applyView);
 applyView();
 
+// Shared card: load every found square, then apply each change as it happens. A slow re-read covers a dropped connection.
+function connectShared() {
+  if (!window.supabase) { $("sync").textContent = "Shared card unavailable, changes are not saved"; return; }
+  const sb = window.supabase.createClient(BACKEND.url, BACKEND.key);
+  const label = t => { $("sync").textContent = t; };
+  const cellOf = r => ({ done: true, who: r.who, note: r.note, at: r.at });
+  let first = true;
+  async function pull() {
+    const { data, error } = await sb.from("cells").select("*");
+    if (error) { label("Shared card, reconnecting"); return; }
+    const cells = {};
+    for (const r of data) cells[r.id] = cellOf(r);
+    state.cells = cells; render(!first); first = false;
+    label("Shared card, live for everyone");
+  }
+  const saved = r => { if (r.error) { label("That change was not saved, reloading the card"); pull(); } };
+  remote = {
+    set: id => { const d = state.cells[id]; sb.from("cells").upsert({ id, who: d.who, note: d.note, at: d.at }).then(saved); },
+    del: id => { sb.from("cells").delete().eq("id", id).then(saved); },
+    clear: () => { sb.from("cells").delete().neq("id", "").then(saved); },
+  };
+  sb.channel("cells").on("postgres_changes", { event: "*", schema: "public", table: "cells" }, p => {
+    if (p.eventType === "DELETE") delete state.cells[p.old.id];
+    else state.cells[p.new.id] = cellOf(p.new);
+    render(true);
+  }).subscribe(s => { if (s === "SUBSCRIBED") pull(); });
+  setInterval(pull, 20000);
+  pull();
+}
+
 render(false);
-connect();
+if (BACKEND) {
+  $("sync").textContent = "Shared card, connecting";
+  $("resetConfirm").firstChild.textContent = "Clear all 25 squares for everyone? ";
+  connectShared();
+} else connect();
 </script>
 </body></html>
